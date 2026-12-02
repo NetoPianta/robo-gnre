@@ -25,7 +25,7 @@ from collections import OrderedDict, defaultdict
 
 logging.getLogger("pypdf").setLevel(logging.ERROR)   # sem avisos de PDF truncado na tela
 
-VERSAO = "2026-11-05b (GNRE, DARE-SP, DAE-MG, GR-PR)"
+VERSAO = "2026-12-02 (GNRE, DARE-SP, DAE-MG, GR-PR; com log)"
 
 COD_OBS = "GNRE"
 TXT_OBS_PADRAO = "GUIA DE RECOLHIMENTO"
@@ -501,6 +501,8 @@ def garantir_0460(linhas):
 
 
 def processar(caminho_txt, pasta_pdf):
+    so_no_log(f"TXT do SPED: {caminho_txt}")
+    so_no_log(f"Pasta das guias: {pasta_pdf}")
     with open(caminho_txt, "r", encoding="latin-1", newline="") as f:
         bruto = f.read()
     quebra = "\r\n" if "\r\n" in bruto else "\n"
@@ -627,7 +629,78 @@ def processar(caminho_txt, pasta_pdf):
         print("Cadastro 0460 GNRE incluido no arquivo.")
     print(f"Arquivo novo:  {novo_txt}")
     print(f"Relatorio:     {novo_csv}")
+    so_no_log("\n--- Detalhe por guia ---")
+    for r in linhas_rel:
+        so_no_log(" | ".join(str(x) for x in r))
     return novo_txt, novo_csv
+
+
+# ----------------------------------------------------------------- LOG
+ARQ_LOG = None          # arquivo do log desta execucao
+MAX_LOGS = 100          # guarda os 100 logs mais recentes
+
+
+class _Tee:
+    """Escreve na janela preta e no arquivo de log ao mesmo tempo."""
+    def __init__(self, tela, arq):
+        self.tela, self.arq = tela, arq
+
+    def write(self, txt):
+        try:
+            if self.tela:
+                self.tela.write(txt)
+        except Exception:
+            pass
+        try:
+            self.arq.write(txt)
+            self.arq.flush()
+        except Exception:
+            pass
+
+    def flush(self):
+        for x in (self.tela, self.arq):
+            try:
+                x.flush()
+            except Exception:
+                pass
+
+
+def iniciar_log():
+    """Cria LANCAR GNRE\\logs\\log AAAA-MM-DD HH-MM-SS.txt e passa a copiar tudo o que aparece na tela."""
+    global ARQ_LOG
+    import datetime
+    import platform
+    try:
+        pasta = os.path.join(os.path.dirname(os.path.abspath(__file__)), "logs")
+        os.makedirs(pasta, exist_ok=True)
+        antigos = sorted(f for f in os.listdir(pasta) if f.startswith("log ") and f.endswith(".txt"))
+        for f in antigos[:max(0, len(antigos) - (MAX_LOGS - 1))]:
+            try:
+                os.remove(os.path.join(pasta, f))
+            except OSError:
+                pass
+        base = os.path.join(pasta, datetime.datetime.now().strftime("log %Y-%m-%d %H-%M-%S"))
+        ARQ_LOG, n = base + ".txt", 2
+        while os.path.exists(ARQ_LOG):
+            ARQ_LOG, n = f"{base} ({n}).txt", n + 1
+        arq = open(ARQ_LOG, "w", encoding="utf-8")
+        sys.stdout = _Tee(sys.__stdout__, arq)
+        sys.stderr = _Tee(sys.__stderr__, arq)
+        arq.write(f"Inicio: {datetime.datetime.now():%d/%m/%Y %H:%M:%S}\n"
+                  f"Computador: {platform.node()} | Windows {platform.version()} | Python {platform.python_version()}\n")
+    except Exception:
+        ARQ_LOG = None   # sem log, mas o robo continua funcionando
+
+
+def so_no_log(txt):
+    """Grava so no log (sem poluir a janela preta)."""
+    tee = sys.stdout if isinstance(sys.stdout, _Tee) else None
+    if tee:
+        try:
+            tee.arq.write(txt + "\n")
+            tee.arq.flush()
+        except Exception:
+            pass
 
 
 def escolher_pelo_windows():
@@ -691,8 +764,7 @@ def diagnostico(arquivos):
     saida.close()
 
 
-if __name__ == "__main__":
-    print(f"Robo GNRE - versao {VERSAO}")
+def principal():
     if len(sys.argv) >= 3 and sys.argv[1] == "--diag":
         diagnostico(sys.argv[2:])
     elif len(sys.argv) == 3 and sys.argv[1] == "--testar-ocr":
@@ -701,3 +773,31 @@ if __name__ == "__main__":
         processar(sys.argv[1], sys.argv[2])
     else:
         escolher_pelo_windows()
+
+
+if __name__ == "__main__":
+    iniciar_log()
+    print(f"Robo GNRE - versao {VERSAO}")
+    try:
+        principal()
+        so_no_log("\nFim: execucao concluida sem erro inesperado.")
+    except SystemExit:
+        so_no_log("\nFim: cancelado pelo usuario.")
+    except Exception:
+        import traceback
+        print("\n" + "=" * 60)
+        print("ERRO INESPERADO - o robo parou.")
+        traceback.print_exc()
+        print("=" * 60)
+        if ARQ_LOG:
+            print(f"Envie este arquivo para o Neto pelo WhatsApp:\n{ARQ_LOG}")
+            try:
+                import tkinter as tk
+                from tkinter import messagebox
+                raiz = tk.Tk()
+                raiz.withdraw()
+                messagebox.showerror("Robo GNRE - erro",
+                                     f"O robo encontrou um erro e parou.\n\nEnvie para o Neto o arquivo:\n{ARQ_LOG}")
+            except Exception:
+                pass
+        sys.exit(1)
