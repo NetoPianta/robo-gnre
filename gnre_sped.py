@@ -637,7 +637,7 @@ def processar(caminho_txt, pasta_pdf):
 
 # ----------------------------------------------------------------- LOG
 ARQ_LOG = None          # arquivo do log desta execucao
-MAX_LOGS = 100          # guarda os 100 logs mais recentes
+MAX_LOGS = 10           # guarda os 10 logs mais recentes
 
 
 class _Tee:
