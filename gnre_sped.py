@@ -25,7 +25,7 @@ from collections import OrderedDict, defaultdict
 
 logging.getLogger("pypdf").setLevel(logging.ERROR)   # sem avisos de PDF truncado na tela
 
-VERSAO = "2026-12-02 (GNRE, DARE-SP, DAE-MG, GR-PR; com log)"
+VERSAO = "2026-12-02b (GNRE, DARE-SP, DAE-MG, GR-PR; com log)"
 
 COD_OBS = "GNRE"
 TXT_OBS_PADRAO = "GUIA DE RECOLHIMENTO"
@@ -117,7 +117,7 @@ def extrair_guia(caminho, forcar_ocr=False):
             linhas = _ocr_linhas(caminho, 0.7)
             texto_ocr = "\n".join(l["t"] for l in linhas)
     if tipo == "DARE-SP":
-        r = _dare_ocr(linhas, texto_ocr)
+        r = _dare_ocr(linhas, texto_ocr + "\n" + (texto or ""))
     elif tipo == "DAE-MG":
         r = _dae_ocr(linhas, texto_ocr)
     else:
@@ -369,7 +369,28 @@ def _dare_ocr(linhas, texto):
             numero = None                  # leitura duvidosa: deixa para lancar manualmente
     principal = _valor_coluna(linhas, "valor da receita", _achar_dinheiro, max_linhas=12)
     total = _valor_coluna(linhas, "valor total", _achar_dinheiro, max_linhas=6, direita=25)
+    barras = _valor_linha_digitavel(texto)          # valor total gravado no codigo de barras
+    if barras is not None:
+        total = barras
+    if principal is None and barras is not None:
+        # Valor da Receita ilegivel: usa o do codigo de barras SO se juros e multa forem zero
+        juros = _valor_coluna(linhas, "juros de mora", _achar_dinheiro, max_linhas=12)
+        multa = _valor_coluna(linhas, "multa de mora", _achar_dinheiro, max_linhas=12)
+        if juros == 0 and multa == 0:
+            principal = barras
+    elif principal is not None and barras is not None and principal > barras + 0.009:
+        principal = None                            # leu valor maior que o total: duvidoso
     return numero, total, principal, _cte_do_texto(texto)
+
+
+def _valor_linha_digitavel(texto):
+    """Valor da guia de arrecadacao (linha digitavel que comeca com 8): digitos 5 a 15, em centavos."""
+    for t in (texto, _digitos_ocr(texto)):
+        m = re.search(r"(?<!\d)(8[1-9][6-9]\d{8})-?\s?\d\s+(\d{11})-?\s?\d", t)
+        if m:
+            d = m.group(1) + m.group(2)
+            return int(d[4:15]) / 100
+    return None
 
 
 def _dare_texto(texto):
